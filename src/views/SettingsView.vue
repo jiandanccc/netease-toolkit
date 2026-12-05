@@ -1,7 +1,18 @@
 <script setup lang="ts">
+import { onMounted, ref } from "vue";
+import { getVersion } from "@tauri-apps/api/app";
 import { useSettingsStore } from "../stores/settings";
 
 const settings = useSettingsStore();
+const appVersion = ref("");
+
+onMounted(async () => {
+  try {
+    appVersion.value = await getVersion();
+  } catch (error) {
+    console.error("Failed to get app version:", error);
+  }
+});
 
 </script>
 
@@ -13,10 +24,7 @@ const settings = useSettingsStore();
 
       <div class="space-y-5">
         <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-apple-text">默认下载路径</p>
-            <p class="text-xs text-apple-secondary mt-0.5">下载的音频、封面和歌词将保存到此目录</p>
-          </div>
+          <p class="text-sm text-apple-text">默认下载路径</p>
           <div class="flex items-center gap-2">
             <code class="text-xs text-apple-secondary bg-apple-bg px-2.5 py-1.5 rounded-lg truncate max-w-[200px]">{{ settings.settings.downloadPath }}</code>
             <button class="px-3 py-1.5 rounded-lg border border-apple-divider text-xs text-apple-secondary hover:bg-apple-bg transition-all" @click="settings.selectDirectory('downloadPath')">
@@ -48,10 +56,7 @@ const settings = useSettingsStore();
         </div>
 
         <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-apple-text">降音质重试</p>
-            <p class="text-xs text-apple-secondary mt-0.5">高音质不可用时自动尝试较低音质</p>
-          </div>
+          <p class="text-sm text-apple-text">降音质重试</p>
           <label class="flex items-center gap-2 cursor-pointer select-none">
             <input type="checkbox" v-model="settings.settings.qualityFallback" class="sr-only peer" />
             <span class="w-4 h-4 rounded border-2 border-apple-gray peer-checked:bg-apple-purple peer-checked:border-apple-purple flex items-center justify-center transition-all">
@@ -62,10 +67,7 @@ const settings = useSettingsStore();
         </div>
 
         <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-apple-text">最大并发下载数</p>
-            <p class="text-xs text-apple-secondary mt-0.5">同时下载的歌曲数量上限</p>
-          </div>
+          <p class="text-sm text-apple-text">最大并发下载数</p>
           <div class="flex items-center gap-2">
             <button
               class="w-7 h-7 rounded-lg border border-apple-divider text-apple-secondary hover:bg-apple-bg transition-all flex items-center justify-center text-sm disabled:opacity-40 disabled:cursor-not-allowed"
@@ -89,10 +91,7 @@ const settings = useSettingsStore();
 
       <div class="space-y-5">
         <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-apple-text">下载后自动转换</p>
-            <p class="text-xs text-apple-secondary mt-0.5">下载完成后按默认格式自动转换，可在本地页查看进度</p>
-          </div>
+          <p class="text-sm text-apple-text">下载后自动转换</p>
           <label class="flex items-center gap-2 cursor-pointer select-none">
             <input type="checkbox" v-model="settings.settings.autoConvert" class="sr-only peer" />
             <span class="w-4 h-4 rounded border-2 border-apple-gray peer-checked:bg-apple-purple peer-checked:border-apple-purple flex items-center justify-center transition-all">
@@ -103,10 +102,7 @@ const settings = useSettingsStore();
         </div>
 
         <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-apple-text">转换完成后删除源文件</p>
-            <p class="text-xs text-apple-secondary mt-0.5">转换成功后删除原音频，保留封面和歌词</p>
-          </div>
+          <p class="text-sm text-apple-text">转换完成后删除源文件</p>
           <label class="flex items-center gap-2 cursor-pointer select-none">
             <input type="checkbox" v-model="settings.settings.deleteSourceAfterConvert" class="sr-only peer" />
             <span class="w-4 h-4 rounded border-2 border-apple-gray peer-checked:bg-apple-purple peer-checked:border-apple-purple flex items-center justify-center transition-all">
@@ -141,10 +137,7 @@ const settings = useSettingsStore();
         </div>
 
         <div class="flex items-center justify-between">
-          <div>
-            <p class="text-sm text-apple-text">最大并行转换数</p>
-            <p class="text-xs text-apple-secondary mt-0.5">同时转换的文件数量上限</p>
-          </div>
+          <p class="text-sm text-apple-text">最大并行转换数</p>
           <div class="flex items-center gap-2">
             <button
               class="w-7 h-7 rounded-lg border border-apple-divider text-apple-secondary hover:bg-apple-bg transition-all flex items-center justify-center text-sm disabled:opacity-40 disabled:cursor-not-allowed"
@@ -165,7 +158,7 @@ const settings = useSettingsStore();
     <!-- About -->
     <section class="bg-apple-card rounded-xl shadow-card p-6">
       <h3 class="text-sm font-semibold text-apple-text mb-3">关于</h3>
-      <p class="text-sm text-apple-text">NetEase Toolkit v1.0</p>
+      <p v-if="appVersion" class="text-sm text-apple-text">NetEase Toolkit v{{ appVersion }}</p>
       <p class="text-xs text-apple-secondary mt-1">基于 Tauri + Vue 3 构建</p>
     </section>
 

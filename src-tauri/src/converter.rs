@@ -220,6 +220,14 @@ pub async fn convert_audio_async(params: &ConvertParams, app_handle: &AppHandle)
 
     if params.delete_source && input != output_path {
         std::fs::remove_file(&input).map_err(|e| format!("删除源文件失败: {}", e))?;
+        if let Some(parent) = input.parent() {
+            for ext in ["jpg", "png", "lrc"] {
+                let companion = parent.join(format!("{}.{}", file_stem, ext));
+                if companion.exists() {
+                    std::fs::remove_file(&companion).map_err(|e| format!("删除源文件附属文件失败: {}", e))?;
+                }
+            }
+        }
     }
 
     app_handle.emit("convert-progress", crate::ConvertProgressEvent {
