@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/nicehash/tauri/dev/tooling/cli/schema.json",
   "productName": "NetEase Toolkit",
-  "version": "1.0.0",
+  "version": "1.0.5",
   "identifier": "com.netease-toolkit.app",
   "build": {
     "frontendDist": "../dist",
