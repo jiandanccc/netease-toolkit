@@ -89,6 +89,34 @@ const settings = useSettingsStore();
 
       <div class="space-y-5">
         <div class="flex items-center justify-between">
+          <div>
+            <p class="text-sm text-apple-text">下载后自动转换</p>
+            <p class="text-xs text-apple-secondary mt-0.5">下载完成后按默认格式自动转换，可在本地页查看进度</p>
+          </div>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" v-model="settings.settings.autoConvert" class="sr-only peer" />
+            <span class="w-4 h-4 rounded border-2 border-apple-gray peer-checked:bg-apple-purple peer-checked:border-apple-purple flex items-center justify-center transition-all">
+              <svg v-if="settings.settings.autoConvert" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+            </span>
+            <span class="text-sm text-apple-text">开启</span>
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between">
+          <div>
+            <p class="text-sm text-apple-text">转换完成后删除源文件</p>
+            <p class="text-xs text-apple-secondary mt-0.5">转换成功后删除原音频，保留封面和歌词</p>
+          </div>
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input type="checkbox" v-model="settings.settings.deleteSourceAfterConvert" class="sr-only peer" />
+            <span class="w-4 h-4 rounded border-2 border-apple-gray peer-checked:bg-apple-purple peer-checked:border-apple-purple flex items-center justify-center transition-all">
+              <svg v-if="settings.settings.deleteSourceAfterConvert" width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+            </span>
+            <span class="text-sm text-apple-text">开启</span>
+          </label>
+        </div>
+
+        <div class="flex items-center justify-between">
           <p class="text-sm text-apple-text">默认转换格式</p>
           <select
             v-model="settings.settings.convertFormat"

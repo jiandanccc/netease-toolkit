@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from "vue";
-import { useLocalStore } from "../stores/local";
+import { computed, onMounted, reactive } from "vue";
+import { useLocalStore, type LocalSong } from "../stores/local";
 import { useDownloadStore } from "../stores/download";
 import { useConvertStore } from "../stores/convert";
 import { useSettingsStore } from "../stores/settings";
@@ -12,42 +12,40 @@ const convert = useConvertStore();
 const settings = useSettingsStore();
 
 const qualityLabelMap: Record<string, string> = {
-  "jymaster": "超清母带",
-  "jyeffect": "高清环绕",
-  "sky": "环绕声",
-  "hires": "Hi-Res",
-  "lossless": "无损",
-  "exhigh": "极高",
-  "standard": "标准",
+  jymaster: "超清母带",
+  jyeffect: "高清环绕",
+  sky: "环绕声",
+  hires: "Hi-Res",
+  lossless: "无损",
+  exhigh: "极高",
+  standard: "标准",
 };
 
-let syncInterval: ReturnType<typeof setInterval>;
+const collapsed = reactive({ downloaded: false, converting: false, converted: false });
+const songGroups = computed(() => [
+  { key: "downloaded" as const, label: "已下载", songs: local.downloadedSongs },
+  { key: "converted" as const, label: "已转换", songs: local.convertedSongs },
+]);
 
-onMounted(() => {
-  local.scanLocal();
-  syncInterval = setInterval(() => {
-    local.syncDownloading();
-  }, 2000);
-});
-
-onUnmounted(() => {
-  clearInterval(syncInterval);
-});
+onMounted(local.scanLocal);
 
 function handleConvert() {
   convert.outputPath = settings.settings.convertOutputPath;
+  convert.format = settings.settings.convertFormat;
   convert.openModal();
 }
 
 async function retryDownload(item: { id: number; name: string; artists: string }) {
   await download.retryDownload(item.id, settings.settings.downloadQuality, item.name, item.artists);
-  local.syncDownloading();
+}
+
+function toggleSelection(song: LocalSong) {
+  local.toggleSelect(song.filePath);
 }
 </script>
 
 <template>
   <div class="max-w-4xl mx-auto space-y-4">
-    <!-- Toolbar -->
     <div class="bg-apple-card rounded-xl shadow-card p-4">
       <div class="flex items-center justify-between gap-4">
         <div class="flex items-center gap-3">
@@ -61,14 +59,6 @@ async function retryDownload(item: { id: number; name: string; artists: string }
             <svg :class="{ invisible: !local.allSelected }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
           </button>
           <span class="text-sm text-apple-text font-medium">本地 ({{ local.songs.length }})</span>
-          <select
-            v-model="local.sourceFilter"
-            class="px-2 py-1 rounded-lg border border-apple-divider bg-white text-xs text-apple-text outline-none focus:ring-2 focus:ring-apple-purple/20 focus:border-apple-purple transition-all cursor-pointer"
-          >
-            <option value="all">全部</option>
-            <option value="download">已下载</option>
-            <option value="converted">已转码</option>
-          </select>
           <span :class="{ invisible: local.selectedCount <= 0 }" class="text-xs text-apple-purple font-medium">已选 {{ local.selectedCount }} 首</span>
         </div>
 
@@ -106,7 +96,6 @@ async function retryDownload(item: { id: number; name: string; artists: string }
       </div>
     </div>
 
-    <!-- Downloading items -->
     <div
       v-if="local.downloadingItems.length > 0"
       class="bg-apple-card rounded-xl shadow-card divide-y divide-apple-divider"
@@ -123,11 +112,8 @@ async function retryDownload(item: { id: number; name: string; artists: string }
         <svg class="w-5 h-5 shrink-0 mr-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
           :class="item.status === 'error' ? 'text-apple-red' : 'text-apple-secondary'"
         ><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
-
         <div class="flex-1 min-w-0">
-          <p class="text-sm truncate"
-            :class="item.status === 'error' ? 'text-apple-red' : 'text-apple-text'"
-          >
+          <p class="text-sm truncate" :class="item.status === 'error' ? 'text-apple-red' : 'text-apple-text'">
             {{ item.name }}
             <span :class="item.status === 'error' ? 'text-apple-red/70' : 'text-apple-secondary'" class="font-normal">- {{ item.artists }}</span>
             <span v-if="item.status === 'downloading'" class="inline-flex items-center ml-2 align-middle">
@@ -137,67 +123,131 @@ async function retryDownload(item: { id: number; name: string; artists: string }
               <span class="text-xs text-apple-secondary ml-1.5 align-middle">{{ item.progress }}%</span>
               <span v-if="item.speed" class="text-xs text-apple-secondary ml-1 align-middle">&middot; {{ item.speed }}</span>
             </span>
-            <span v-else-if="item.status === 'error'" class="text-xs text-apple-red ml-2 font-medium truncate max-w-[200px]">{{ item.error || '下载失败' }}</span>
+            <span v-else-if="item.status === 'error'" class="text-xs text-apple-red ml-2 font-medium">{{ item.error || '下载失败' }}</span>
           </p>
         </div>
-        <button
-          v-if="item.status === 'error'"
-          class="px-3 py-1 rounded-lg border border-apple-red text-apple-red text-xs font-medium hover:bg-apple-red/10 transition-all shrink-0 ml-3"
-          @click="retryDownload(item)"
-        >
-          重试
-        </button>
+        <div class="flex items-center gap-2 shrink-0 ml-3">
+          <button
+            v-if="item.status === 'error'"
+            class="px-3 py-1 rounded-lg border border-apple-red text-apple-red text-xs font-medium hover:bg-apple-red/10 transition-all"
+            @click="retryDownload(item)"
+          >
+            重试
+          </button>
+          <button
+            class="w-6 h-6 flex items-center justify-center rounded-lg text-apple-secondary hover:bg-apple-divider hover:text-apple-text transition-all"
+            title="移除下载项"
+            aria-label="移除下载项"
+            @click="download.removeDownloadTask(item.id)"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
+        </div>
       </div>
     </div>
 
-    <!-- Song List -->
-    <div v-if="local.filteredSongs.length > 0" class="bg-apple-card rounded-xl shadow-card divide-y divide-apple-divider">
-      <div class="px-5 py-2 border-b border-apple-divider">
-        <span class="text-xs text-apple-secondary font-medium">已下载</span>
-      </div>
-      <div
-        v-for="song in local.filteredSongs"
-        :key="song.filePath"
-        class="flex items-center px-5 h-12 hover:bg-apple-bg/50 transition-colors cursor-pointer"
-        @click="local.toggleSelect(song.filePath)"
+    <section
+      v-for="group in songGroups"
+      :key="group.key"
+      class="bg-apple-card rounded-xl shadow-card overflow-hidden"
+    >
+      <button
+        class="w-full px-5 py-3 flex items-center justify-between text-xs text-apple-secondary font-medium hover:bg-apple-bg/50 transition-colors"
+        :aria-expanded="!collapsed[group.key]"
+        @click="collapsed[group.key] = !collapsed[group.key]"
       >
-        <button
-          class="w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all shrink-0 mr-4"
-          :class="local.selectedPaths.has(song.filePath)
-            ? 'bg-apple-purple border-apple-purple text-white'
-            : 'border-apple-gray hover:border-apple-purple'"
-          @click.stop="local.toggleSelect(song.filePath)"
+        <span>{{ group.label }} ({{ group.songs.length }})</span>
+        <svg
+          class="w-4 h-4 transition-transform"
+          :class="{ '-rotate-90': collapsed[group.key] }"
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        ><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div v-if="!collapsed[group.key]" class="divide-y divide-apple-divider border-t border-apple-divider">
+        <div
+          v-for="song in group.songs"
+          :key="song.filePath"
+          class="flex items-center px-5 h-12 hover:bg-apple-bg/50 transition-colors cursor-pointer"
+          @click="toggleSelection(song)"
         >
-          <svg :class="{ invisible: !local.selectedPaths.has(song.filePath) }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
-        </button>
-
-        <svg class="w-5 h-5 text-apple-secondary shrink-0 mr-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
-
-        <div class="flex-1 min-w-0">
-          <p class="text-sm font-medium text-apple-text truncate">{{ song.name }} <span class="text-apple-secondary font-normal">- {{ song.artists }}</span><span v-if="song.source === 'converted'" class="ml-1.5 px-1.5 py-0.5 rounded text-[10px] font-medium bg-apple-blue/10 text-apple-blue">转码</span></p>
-          <p class="text-xs text-apple-secondary">{{ song.format.toUpperCase() }} &middot; {{ song.fileSize }} &middot; {{ qualityLabelMap[song.quality] || song.quality }}</p>
-        </div>
-
-        <div class="flex items-center gap-4 shrink-0 ml-4">
-          <div class="flex items-center gap-1.5">
-            <span class="text-xs">封面</span>
-            <span :class="song.hasCover ? 'text-apple-green' : 'text-apple-gray'" class="font-bold text-sm">{{ song.hasCover ? '✓' : '✗' }}</span>
+          <button
+            class="w-5 h-5 rounded-md border-2 flex items-center justify-center transition-all shrink-0 mr-4"
+            :class="local.selectedPaths.has(song.filePath)
+              ? 'bg-apple-purple border-apple-purple text-white'
+              : 'border-apple-gray hover:border-apple-purple'"
+            @click.stop="toggleSelection(song)"
+          >
+            <svg :class="{ invisible: !local.selectedPaths.has(song.filePath) }" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+          </button>
+          <svg class="w-5 h-5 text-apple-secondary shrink-0 mr-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+          <div class="flex-1 min-w-0">
+            <p class="text-sm font-medium text-apple-text truncate">{{ song.name }} <span class="text-apple-secondary font-normal">- {{ song.artists }}</span></p>
+            <p class="text-xs text-apple-secondary">{{ song.format.toUpperCase() }} &middot; {{ song.fileSize }} &middot; {{ qualityLabelMap[song.quality] || song.quality }}</p>
           </div>
-          <div class="flex items-center gap-1.5">
-            <span class="text-xs">歌词</span>
-            <span :class="song.hasLyric ? 'text-apple-green' : 'text-apple-gray'" class="font-bold text-sm">{{ song.hasLyric ? '✓' : '✗' }}</span>
+          <div class="flex items-center gap-4 shrink-0 ml-4">
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs">封面</span>
+              <span :class="song.hasCover ? 'text-apple-green' : 'text-apple-gray'" class="font-bold text-sm">{{ song.hasCover ? '✓' : '✗' }}</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs">歌词</span>
+              <span :class="song.hasLyric ? 'text-apple-green' : 'text-apple-gray'" class="font-bold text-sm">{{ song.hasLyric ? '✓' : '✗' }}</span>
+            </div>
           </div>
         </div>
+        <p v-if="group.songs.length === 0" class="px-5 py-6 text-center text-xs text-apple-secondary">
+          {{ group.key === 'downloaded' ? '还没有已下载歌曲' : '还没有已转换歌曲' }}
+        </p>
       </div>
-    </div>
+    </section>
 
-    <!-- Empty state -->
+    <section class="bg-apple-card rounded-xl shadow-card overflow-hidden">
+      <button
+        class="w-full px-5 py-3 flex items-center justify-between text-xs text-apple-secondary font-medium hover:bg-apple-bg/50 transition-colors"
+        :aria-expanded="!collapsed.converting"
+        @click="collapsed.converting = !collapsed.converting"
+      >
+        <span>转换中 ({{ convert.activeTasks.length }})</span>
+        <svg
+          class="w-4 h-4 transition-transform"
+          :class="{ '-rotate-90': collapsed.converting }"
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+        ><polyline points="6 9 12 15 18 9"/></svg>
+      </button>
+      <div v-if="!collapsed.converting" class="divide-y divide-apple-divider border-t border-apple-divider">
+        <div
+          v-for="task in convert.activeTasks"
+          :key="task.id"
+          class="flex items-center px-5 min-h-12 py-2"
+          :class="task.status === 'error' ? 'bg-apple-red/5' : ''"
+        >
+          <svg class="w-5 h-5 shrink-0 mr-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
+            :class="task.status === 'error' ? 'text-apple-red' : 'text-apple-secondary'"
+          ><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
+          <div class="flex-1 min-w-0">
+            <p class="text-sm truncate" :class="task.status === 'error' ? 'text-apple-red' : 'text-apple-text'">
+              {{ task.name }} <span class="text-apple-secondary font-normal">- {{ task.artists }}</span>
+            </p>
+            <div v-if="task.status === 'converting'" class="flex items-center gap-2 mt-1">
+              <span class="flex-1 h-1 bg-apple-divider rounded-full overflow-hidden">
+                <span class="block h-full bg-apple-purple rounded-full transition-all" :style="{ width: task.progress + '%' }"></span>
+              </span>
+              <span class="text-xs text-apple-secondary w-10 text-right">{{ task.progress }}%</span>
+            </div>
+            <p v-else-if="task.status === 'error'" class="text-xs text-apple-red mt-0.5 truncate">{{ task.error || '转换失败' }}</p>
+            <p v-else class="text-xs text-apple-secondary mt-0.5">等待转换</p>
+          </div>
+        </div>
+        <p v-if="convert.activeTasks.length === 0" class="px-5 py-6 text-center text-xs text-apple-secondary">当前没有转换任务</p>
+      </div>
+    </section>
+
     <div
-      v-if="local.filteredSongs.length === 0 && local.downloadingItems.length === 0"
+      v-if="local.searchedSongs.length === 0 && local.downloadingItems.length === 0 && convert.activeTasks.length === 0"
       class="flex flex-col items-center justify-center py-16 text-apple-secondary"
     >
       <svg class="w-12 h-12 mb-3 opacity-30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>
-      <p class="text-sm">还没有下载歌曲</p>
+      <p class="text-sm">还没有本地歌曲</p>
       <p class="text-xs mt-1">切换到「下载」页搜索音乐吧</p>
     </div>
 

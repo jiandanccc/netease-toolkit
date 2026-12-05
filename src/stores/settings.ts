@@ -8,6 +8,8 @@ export interface AppSettings {
   downloadQuality: string;
   downloadCover: boolean;
   downloadLyric: boolean;
+  autoConvert: boolean;
+  deleteSourceAfterConvert: boolean;
   convertFormat: string;
   convertOutputPath: string;
   qualityFallback: boolean;
@@ -21,6 +23,8 @@ export const useSettingsStore = defineStore("settings", () => {
     downloadQuality: "exhigh",
     downloadCover: true,
     downloadLyric: true,
+    autoConvert: true,
+    deleteSourceAfterConvert: true,
     convertFormat: "m4a",
     convertOutputPath: "",
     qualityFallback: true,

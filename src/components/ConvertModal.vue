@@ -6,16 +6,14 @@ const convert = useConvertStore();
 const local = useLocalStore();
 
 function confirmConvert() {
-  const files = local.selectedPaths;
-  if (files.size === 0) return;
-  convert.startConvert(Array.from(files));
+  const files = Array.from(local.selectedPaths);
+  if (files.length === 0) return;
+  local.selectedPaths = new Set();
+  convert.closeModal();
+  void convert.startConvert(files);
 }
 
 function handleCancel() {
-  convert.cancelConvert();
-}
-
-function handleDone() {
   convert.closeModal();
 }
 </script>
@@ -87,65 +85,18 @@ function handleDone() {
           </div>
         </div>
 
-        <div v-if="convert.tasks.length > 0" class="mb-3 max-h-40 overflow-y-auto space-y-2">
-          <div
-            v-for="task in convert.tasks"
-            :key="task.id"
-            class="flex items-center gap-3 px-2"
-          >
-            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
-              :class="task.status === 'error' ? 'text-apple-red' : task.status === 'done' ? 'text-apple-green' : 'text-apple-secondary'"
-            ><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="3"/></svg>
-            <div class="flex-1 min-w-0">
-              <p class="text-xs truncate"
-                :class="task.status === 'error' ? 'text-apple-red' : task.status === 'done' ? 'text-apple-green' : 'text-apple-text'"
-              >{{ task.name }}</p>
-              <div v-if="task.status === 'converting'" class="flex items-center gap-2 mt-1">
-                <span class="flex-1 h-1 bg-apple-divider rounded-full overflow-hidden">
-                  <span class="block h-full bg-apple-purple rounded-full transition-all" :style="{ width: task.progress + '%' }"></span>
-                </span>
-                <span class="text-xs text-apple-secondary w-8 text-right">{{ task.progress }}%</span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div v-if="convert.tasks.length > 0" class="mb-5 text-xs text-apple-secondary text-center">
-          共 {{ convert.totalCount }} 首 —
-          成功 <span class="text-apple-green font-medium">{{ convert.successCount }}</span> 首，
-          失败 <span class="text-apple-red font-medium">{{ convert.errorCount }}</span> 首
-        </div>
-
         <div class="flex gap-3">
           <button
-            v-if="!convert.isDone"
-            class="flex-1 py-2.5 rounded-xl border text-sm font-medium transition-all"
-            :class="convert.isConverting
-              ? 'border-apple-red text-apple-red hover:bg-apple-red/5'
-              : 'border-apple-divider text-apple-secondary hover:bg-apple-bg'"
+            class="flex-1 py-2.5 rounded-xl border border-apple-divider text-apple-secondary text-sm font-medium hover:bg-apple-bg transition-all"
             @click="handleCancel"
           >
-            {{ convert.isConverting ? '停止' : '取消' }}
+            取消
           </button>
-
           <button
-            v-if="!convert.isDone"
-            class="flex-1 py-2.5 rounded-xl text-sm font-medium transition-all"
-            :class="convert.isConverting
-              ? 'bg-apple-purple/40 text-white/60 cursor-not-allowed'
-              : 'bg-apple-purple text-white hover:brightness-110'"
-            :disabled="convert.isConverting"
+            class="flex-1 py-2.5 rounded-xl bg-apple-purple text-white text-sm font-medium hover:brightness-110 transition-all"
             @click="confirmConvert"
           >
-            {{ convert.isConverting ? '转换中 ' + convert.progressText : '开始转换' }}
-          </button>
-
-          <button
-            v-if="convert.isDone"
-            class="flex-1 py-2.5 rounded-xl bg-apple-purple text-white text-sm font-medium hover:brightness-110 transition-all"
-            @click="handleDone"
-          >
-            完成
+            开始转换
           </button>
         </div>
       </div>

@@ -31,34 +31,45 @@ export const useLocalStore = defineStore("local", () => {
   const songs = ref<LocalSong[]>([]);
   const selectedPaths = ref<Set<string>>(new Set());
   const searchQuery = ref("");
-  const sourceFilter = ref<"all" | "download" | "converted">("all");
   const isLoading = ref(false);
 
-  /** Synced from download store — items currently being downloaded */
-  const downloadingItems = ref<DownloadingItem[]>([]);
+  const downloadingItems = computed<DownloadingItem[]>(() =>
+    useDownloadStore().downloadQueue
+      .filter((task) => task.status !== "done")
+      .map((task) => ({
+        id: task.id,
+        name: task.name,
+        artists: task.artists,
+        progress: task.progress,
+        speed: task.speed,
+        status: task.status === "waiting" ? "downloading" : task.status,
+        error: task.error,
+      }))
+  );
 
   const downloadingCount = computed(() =>
-    downloadingItems.value.filter((d) => d.status === "downloading").length
+    downloadingItems.value.filter((item) => item.status === "downloading").length
   );
 
-  const filteredSongs = computed(() => {
-    let list = songs.value;
-    if (sourceFilter.value !== "all") {
-      list = list.filter(s => s.source === sourceFilter.value);
-    }
-    if (searchQuery.value.trim()) {
-      const q = searchQuery.value.toLowerCase();
-      list = list.filter(
-        (s) => s.name.toLowerCase().includes(q) || s.artists.toLowerCase().includes(q)
-      );
-    }
-    return list;
+  const searchedSongs = computed(() => {
+    const query = searchQuery.value.trim().toLowerCase();
+    if (!query) return songs.value;
+    return songs.value.filter((song) =>
+      song.name.toLowerCase().includes(query) || song.artists.toLowerCase().includes(query)
+    );
   });
+  const downloadedSongs = computed(() =>
+    searchedSongs.value.filter((song) => song.source === "download")
+  );
+  const convertedSongs = computed(() =>
+    searchedSongs.value.filter((song) => song.source === "converted")
+  );
 
   const selectedCount = computed(() => selectedPaths.value.size);
-  const allSelected = computed(() =>
-    filteredSongs.value.length > 0 && selectedPaths.value.size === filteredSongs.value.length
-  );
+  const allSelected = computed(() => {
+    const visiblePaths = downloadedSongs.value.map((song) => song.filePath);
+    return visiblePaths.length > 0 && visiblePaths.every((path) => selectedPaths.value.has(path));
+  });
 
   function toggleSelect(path: string) {
     const newSet = new Set(selectedPaths.value);
@@ -74,7 +85,7 @@ export const useLocalStore = defineStore("local", () => {
     if (allSelected.value) {
       selectedPaths.value = new Set();
     } else {
-      selectedPaths.value = new Set(filteredSongs.value.map((s) => s.filePath));
+      selectedPaths.value = new Set(downloadedSongs.value.map((song) => song.filePath));
     }
   }
 
@@ -93,22 +104,6 @@ export const useLocalStore = defineStore("local", () => {
       songs.value = [];
     }
     isLoading.value = false;
-  }
-
-  /** Sync downloading items from download store */
-  function syncDownloading() {
-    const ds = useDownloadStore();
-    downloadingItems.value = ds.downloadQueue
-      .filter((t) => t.status !== "done")
-      .map((t) => ({
-        id: t.id,
-        name: t.name,
-        artists: t.artists,
-        progress: t.progress,
-        speed: t.speed,
-        status: t.status === "waiting" || t.status === "downloading" ? "downloading" : t.status,
-        error: t.error,
-      }));
   }
 
   async function deleteSelected() {
@@ -131,16 +126,11 @@ export const useLocalStore = defineStore("local", () => {
     }
   }
 
-  /** Remove a done download from the queue (called after scanLocal refresh) */
-  function clearDoneItem(id: number) {
-    downloadingItems.value = downloadingItems.value.filter((d) => d.id !== id);
-  }
-
   return {
-    songs, selectedPaths, searchQuery, sourceFilter, isLoading,
+    songs, selectedPaths, searchQuery, isLoading,
     downloadingItems, downloadingCount,
-    filteredSongs, selectedCount, allSelected,
+    searchedSongs, downloadedSongs, convertedSongs, selectedCount, allSelected,
     toggleSelect, toggleSelectAll, scanLocal,
-    syncDownloading, deleteSelected, openFolder, clearDoneItem,
+    deleteSelected, openFolder,
   };
 });

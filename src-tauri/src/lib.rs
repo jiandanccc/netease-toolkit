@@ -618,6 +618,8 @@ async fn cmd_load_settings(state: State<'_, AppState>) -> Result<serde_json::Val
             "downloadCover": true,
             "qualityFallback": true,
             "downloadLyric": true,
+            "autoConvert": true,
+            "deleteSourceAfterConvert": true,
             "maxConcurrentDownloads": 5,
             "maxConcurrentConverts": 5,
             "convertFormat": "m4a",

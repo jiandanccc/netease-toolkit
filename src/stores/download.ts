@@ -4,6 +4,15 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useSettingsStore } from "./settings";
 import { useLocalStore } from "./local";
+import { useConvertStore } from "./convert";
+
+interface DownloadResult {
+  success: boolean;
+  filePath: string;
+  hasCover: boolean;
+  hasLyric: boolean;
+  fileSize: number;
+}
 
 export interface SongInfo {
   id: number;
@@ -234,7 +243,6 @@ export const useDownloadStore = defineStore("download", () => {
 
   async function startDownload() {
     const settings = useSettingsStore();
-    const local = useLocalStore();
     const tasksToDownload = searchResults.value.filter((s) => selectedIds.value.has(s.id));
     selectedIds.value = new Set();
 
@@ -251,7 +259,6 @@ export const useDownloadStore = defineStore("download", () => {
         hasLyric: false,
       });
     }
-    local.syncDownloading();
 
     // Concurrent pool: download up to maxConcurrentDownloads songs in parallel
     const concurrency = settings.settings.maxConcurrentDownloads;
@@ -280,7 +287,6 @@ export const useDownloadStore = defineStore("download", () => {
 
   async function downloadOne(song: SongInfo) {
     const settings = useSettingsStore();
-    const local = useLocalStore();
 
     // Mark as downloading
     const idx = downloadQueue.value.findIndex((t) => t.id === song.id);
@@ -289,13 +295,7 @@ export const useDownloadStore = defineStore("download", () => {
     }
 
     try {
-      const result = await invoke<{
-        success: boolean;
-        filePath: string;
-        hasCover: boolean;
-        hasLyric: boolean;
-        fileSize: number;
-      }>("cmd_download_song", {
+      const result = await invoke<DownloadResult>("cmd_download_song", {
         songId: song.id,
         quality: searchQuality.value,
         downloadDir: settings.settings.downloadPath,
@@ -304,27 +304,7 @@ export const useDownloadStore = defineStore("download", () => {
         qualityFallback: settings.settings.qualityFallback,
       });
 
-      const i = downloadQueue.value.findIndex((t) => t.id === song.id);
-      if (i !== -1) {
-        const fileSizeStr = result.fileSize > 1024 * 1024
-          ? `${(result.fileSize / (1024 * 1024)).toFixed(1)}MB`
-          : `${Math.round(result.fileSize / 1024)}KB`;
-        downloadQueue.value[i] = {
-          ...downloadQueue.value[i],
-          status: "done",
-          progress: 100,
-          fileSize: fileSizeStr,
-          hasCover: result.hasCover,
-          hasLyric: result.hasLyric,
-        };
-      }
-
-      await local.scanLocal();
-      local.clearDoneItem(song.id);
-
-      setTimeout(() => {
-        downloadQueue.value = downloadQueue.value.filter((t) => t.id !== song.id);
-      }, 2000);
+      await completeDownload(song.id, result);
     } catch (e) {
       const i = downloadQueue.value.findIndex((t) => t.id === song.id);
       if (i !== -1) {
@@ -334,17 +314,48 @@ export const useDownloadStore = defineStore("download", () => {
           error: String(e),
         };
       }
-      local.syncDownloading();
     }
+  }
+
+  async function completeDownload(songId: number, result: DownloadResult) {
+    const settings = useSettingsStore();
+    const local = useLocalStore();
+    const task = downloadQueue.value.find((item) => item.id === songId);
+    if (task) {
+      Object.assign(task, {
+        status: "done",
+        progress: 100,
+        fileSize: result.fileSize > 1024 * 1024
+          ? `${(result.fileSize / (1024 * 1024)).toFixed(1)}MB`
+          : `${Math.round(result.fileSize / 1024)}KB`,
+        hasCover: result.hasCover,
+        hasLyric: result.hasLyric,
+      });
+    }
+
+    await local.scanLocal();
+    setTimeout(() => {
+      downloadQueue.value = downloadQueue.value.filter((item) => item.id !== songId);
+    }, 2000);
+
+    if (settings.settings.autoConvert && result.success) {
+      void useConvertStore().startConvert([result.filePath], {
+        format: settings.settings.convertFormat,
+        outputPath: settings.settings.convertOutputPath,
+        embedCover: true,
+        embedLyric: true,
+      });
+    }
+  }
+
+  function removeDownloadTask(songId: number) {
+    downloadQueue.value = downloadQueue.value.filter((task) => task.id !== songId);
   }
 
   async function retryDownload(songId: number, quality: string, name: string, artists: string) {
     const settings = useSettingsStore();
-    const local = useLocalStore();
-    
-    downloadQueue.value = downloadQueue.value.filter((t) => t.id !== songId);
-    local.syncDownloading();
-    
+    removeDownloadTask(songId);
+
     downloadQueue.value.unshift({
       id: songId,
       name,
@@ -355,16 +366,9 @@ export const useDownloadStore = defineStore("download", () => {
       hasCover: false,
       hasLyric: false,
     });
-    local.syncDownloading();
     
     try {
-      const result = await invoke<{
-        success: boolean;
-        filePath: string;
-        hasCover: boolean;
-        hasLyric: boolean;
-        fileSize: number;
-      }>("cmd_download_song", {
+      const result = await invoke<DownloadResult>("cmd_download_song", {
         songId,
         quality,
         downloadDir: settings.settings.downloadPath,
@@ -373,27 +377,7 @@ export const useDownloadStore = defineStore("download", () => {
         qualityFallback: settings.settings.qualityFallback,
       });
       
-      const idx = downloadQueue.value.findIndex((t) => t.id === songId);
-      if (idx !== -1) {
-        const fileSizeStr = result.fileSize > 1024 * 1024
-          ? `${(result.fileSize / (1024 * 1024)).toFixed(1)}MB`
-          : `${Math.round(result.fileSize / 1024)}KB`;
-        downloadQueue.value[idx] = {
-          ...downloadQueue.value[idx],
-          status: "done",
-          progress: 100,
-          fileSize: fileSizeStr,
-          hasCover: result.hasCover,
-          hasLyric: result.hasLyric,
-        };
-      }
-      
-      await local.scanLocal();
-      local.clearDoneItem(songId);
-      
-      setTimeout(() => {
-        downloadQueue.value = downloadQueue.value.filter((t) => t.id !== songId);
-      }, 2000);
+      await completeDownload(songId, result);
     } catch (e) {
       const idx = downloadQueue.value.findIndex((t) => t.id === songId);
       if (idx !== -1) {
@@ -403,13 +387,12 @@ export const useDownloadStore = defineStore("download", () => {
           error: String(e),
         };
       }
-      local.syncDownloading();
     }
   }
 
   return {
     searchResults, selectedIds, downloadQueue, isSearching, searchQuality,
     selectedCount, allSelected,
-    toggleSelect, toggleSelectAll, search, startDownload, retryDownload,
+    toggleSelect, toggleSelectAll, search, startDownload, retryDownload, removeDownloadTask,
   };
 });

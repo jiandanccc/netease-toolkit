@@ -3,13 +3,27 @@ import { ref, computed } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { useSettingsStore } from "./settings";
+import { useLocalStore } from "./local";
 
 export interface ConvertTask {
   id: string;
   name: string;
+  artists: string;
+  format: string;
+  outputDir: string;
+  embedCover: boolean;
+  embedLyric: boolean;
+  deleteSource: boolean;
   status: "waiting" | "converting" | "done" | "error";
   progress: number;
   error?: string;
+}
+
+export interface ConvertOptions {
+  format?: string;
+  outputPath?: string;
+  embedCover?: boolean;
+  embedLyric?: boolean;
 }
 
 export const useConvertStore = defineStore("convert", () => {
@@ -20,145 +34,125 @@ export const useConvertStore = defineStore("convert", () => {
   const embedLyric = ref(true);
   const outputPath = ref("");
 
+  const queue = ref<string[]>([]);
   const isConverting = ref(false);
-  const cancelRequested = ref(false);
-  const totalCount = ref(0);
-
-  const doneCount = computed(() =>
-    tasks.value.filter((t) => t.status === "done" || t.status === "error").length
-  );
-  const successCount = computed(() =>
-    tasks.value.filter((t) => t.status === "done").length
-  );
-  const errorCount = computed(() =>
-    tasks.value.filter((t) => t.status === "error").length
-  );
-  const progressText = computed(() =>
-    doneCount.value + "/" + totalCount.value
-  );
-  const isDone = computed(() =>
-    totalCount.value > 0 && doneCount.value >= totalCount.value
-  );
-
+  let running = 0;
   let progressUnlisten: UnlistenFn | null = null;
+  let listenerPromise: Promise<void> | null = null;
 
-  async function startConvert(files: string[]) {
-    showModal.value = true;
-    totalCount.value = files.length;
-    isConverting.value = true;
-    cancelRequested.value = false;
-    tasks.value = [];
-
-    const settings = useSettingsStore();
-    const outDir = outputPath.value || settings.settings.convertOutputPath;
-
-    if (!progressUnlisten) {
-      progressUnlisten = await listen<{
+  const activeTasks = computed(() =>
+    tasks.value.filter((task) => task.status !== "done")
+  );
+  async function ensureProgressListener() {
+    if (progressUnlisten) return;
+    if (!listenerPromise) {
+      listenerPromise = listen<{
         fileKey: string;
         progress: number;
         status: string;
         error?: string;
-        outputPath?: string;
       }>("convert-progress", (event) => {
-        const idx = tasks.value.findIndex((t) => t.id === event.payload.fileKey);
-        if (idx !== -1) {
-          tasks.value[idx] = {
-            ...tasks.value[idx],
-            progress: event.payload.progress,
-            status: event.payload.status as ConvertTask["status"],
-            error: event.payload.error,
-          };
-        }
+        const task = tasks.value.find((item) => item.id === event.payload.fileKey);
+        if (!task || task.status === "done" || task.status === "error") return;
+        task.progress = event.payload.progress;
+        task.status = event.payload.status as ConvertTask["status"];
+        task.error = event.payload.error;
+      }).then((unlisten) => {
+        progressUnlisten = unlisten;
+      }).catch((error) => {
+        listenerPromise = null;
+        throw error;
       });
     }
+    await listenerPromise;
+  }
 
-    // Build task list and enqueue all files
-    const queue: string[] = [...files];
-    let running = 0;
-    const maxConcurrent = Math.max(1, Math.min(5, settings.settings.maxConcurrentConverts));
+  function updateTask(file: string, update: Partial<ConvertTask>) {
+    const task = tasks.value.find((item) => item.id === file);
+    if (task) Object.assign(task, update);
+  }
 
-    // Add all tasks in waiting state
-    for (const file of files) {
-      tasks.value.push({
-        id: file,
-        name: file.split("/").pop() || file.split("\\").pop() || file,
-        status: "waiting",
-        progress: 0,
-      });
-    }
+  function runNext() {
+    if (running > 0) return;
 
-    const scheduleNext = () => {
-      if (cancelRequested.value || queue.length === 0) return;
-      if (running >= maxConcurrent) return;
+    const local = useLocalStore();
+    const maxConcurrent = Math.max(1, Math.min(5, useSettingsStore().settings.maxConcurrentConverts));
 
-      const file = queue.shift()!;
+    while (running < maxConcurrent && queue.value.length > 0) {
+      const file = queue.value.shift()!;
+      const task = tasks.value.find((item) => item.id === file);
+      if (!task || task.status !== "waiting") continue;
+
       running++;
+      isConverting.value = true;
+      updateTask(file, { status: "converting", progress: 0 });
 
-      const idx = tasks.value.findIndex((t) => t.id === file);
-      if (idx !== -1) {
-        tasks.value[idx] = { ...tasks.value[idx], status: "converting", progress: 0 };
-      }
-
-      invoke<{
+      void invoke<{
         output_path: string;
         success: boolean;
         error: string | null;
       }>("cmd_convert_audio", {
         params: {
           inputPath: file,
-          outputFormat: format.value,
-          embedCover: embedCover.value,
-          embedLyric: embedLyric.value,
-          outputDir: outDir,
+          outputFormat: task.format,
+          embedCover: task.embedCover,
+          embedLyric: task.embedLyric,
+          outputDir: task.outputDir,
+          deleteSource: task.deleteSource,
         },
-      })
-        .then((result) => {
-          const i = tasks.value.findIndex((t) => t.id === file);
-          if (i !== -1) {
-            tasks.value[i] = {
-              ...tasks.value[i],
-              status: result.success ? "done" : "error",
-              progress: result.success ? 100 : 0,
-              error: result.error || undefined,
-            };
-          }
-        })
-        .catch((e) => {
-          const i = tasks.value.findIndex((t) => t.id === file);
-          if (i !== -1) {
-            tasks.value[i] = {
-              ...tasks.value[i],
-              status: "error",
-              error: String(e),
-            };
-          }
-        })
-        .finally(() => {
-          running--;
-          if (doneCount.value >= totalCount.value) {
-            isConverting.value = false;
-          } else {
-            scheduleNext();
-          }
+      }).then((result) => {
+        updateTask(file, {
+          status: result.success ? "done" : "error",
+          progress: result.success ? 100 : 0,
+          error: result.error || undefined,
         });
-    };
-
-    // Kick off initial batch
-    for (let i = 0; i < maxConcurrent && i < files.length; i++) {
-      scheduleNext();
+      }).catch((error) => {
+        updateTask(file, { status: "error", error: String(error) });
+      }).finally(async () => {
+        running--;
+        if (running === 0 && queue.value.length === 0) {
+          isConverting.value = false;
+        }
+        if (task?.status === "done") await local.scanLocal();
+        if (running === 0 && queue.value.length > 0) runNext();
+      });
     }
+
+    if (running === 0 && queue.value.length === 0) isConverting.value = false;
   }
 
-  function cancelConvert() {
-    if (isConverting.value) {
-      // During conversion: stop queued tasks
-      cancelRequested.value = true;
-    } else {
-      // After completion: close modal and reset
-      tasks.value = [];
-      totalCount.value = 0;
-      showModal.value = false;
+  async function startConvert(files: string[], options: ConvertOptions = {}) {
+    await ensureProgressListener();
+
+    const local = useLocalStore();
+    const settings = useSettingsStore();
+    const newFiles = files.filter((file) =>
+      !tasks.value.some((task) => task.id === file && task.status !== "done" && task.status !== "error")
+    );
+    if (newFiles.length === 0) return;
+
+    const config = {
+      format: options.format || format.value,
+      outputDir: options.outputPath || outputPath.value || settings.settings.convertOutputPath,
+      embedCover: options.embedCover ?? embedCover.value,
+      embedLyric: options.embedLyric ?? embedLyric.value,
+      deleteSource: settings.settings.deleteSourceAfterConvert,
+    };
+
+    for (const file of newFiles) {
+      const song = local.songs.find((item) => item.filePath === file);
+      tasks.value.push({
+        id: file,
+        name: song?.name || file.split("/").pop() || file.split("\\").pop() || file,
+        artists: song?.artists || "",
+        ...config,
+        status: "waiting",
+        progress: 0,
+      });
+      queue.value.push(file);
     }
+
+    runNext();
   }
 
   function openModal() {
@@ -167,16 +161,10 @@ export const useConvertStore = defineStore("convert", () => {
 
   function closeModal() {
     showModal.value = false;
-    tasks.value = [];
-    totalCount.value = 0;
-    isConverting.value = false;
-    cancelRequested.value = false;
   }
 
   return {
-    tasks, showModal, format, embedCover, embedLyric, outputPath,
-    isConverting, cancelRequested, totalCount,
-    doneCount, successCount, errorCount, progressText, isDone,
-    startConvert, cancelConvert, openModal, closeModal,
+    tasks, activeTasks, showModal, format, embedCover, embedLyric, outputPath,
+    startConvert, openModal, closeModal,
   };
 });

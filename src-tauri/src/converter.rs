@@ -30,6 +30,8 @@ pub struct ConvertParams {
     pub embed_cover: bool,
     pub embed_lyric: bool,
     pub output_dir: String,
+    #[serde(default)]
+    pub delete_source: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -215,6 +217,10 @@ pub async fn convert_audio_async(params: &ConvertParams, app_handle: &AppHandle)
     }
 
     let output_str = output_path.to_string_lossy().to_string();
+
+    if params.delete_source && input != output_path {
+        std::fs::remove_file(&input).map_err(|e| format!("删除源文件失败: {}", e))?;
+    }
 
     app_handle.emit("convert-progress", crate::ConvertProgressEvent {
         file_key,
