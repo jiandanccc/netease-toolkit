@@ -122,78 +122,97 @@ export const useDownloadStore = defineStore("download", () => {
     }
   }
 
-  /** Try to parse a netease URL and extract type + id, or return null */
-  function parseNeteaseUrl(input: string): { type: "playlist" | "album"; id: number } | null {
-    // 163cn.tv short links — resolve first
-    if (/^https?:\/\/163cn\.tv\//i.test(input)) {
-      return { type: "playlist", id: -1 }; // signal: short link, resolve later
-    }
+  /** Song detail returned by cmd_get_song_detail */
+  interface SongDetail {
+    id: number;
+    name: string;
+    artists: string;
+    album: string;
+    pic_url?: string;
+  }
 
+  type LinkType = "song" | "playlist" | "album";
+  type ParsedLink =
+    | { type: LinkType; id: number }
+    | { type: "short"; url: string };
+
+  /**
+   * Extract and parse a netease link from arbitrary text (bare URL or share text).
+   * Supports song / playlist / album links and 163cn.tv short links.
+   */
+  function parseNeteaseLink(text: string): ParsedLink | null {
+    const rawUrl = text.match(/https?:\/\/[^\s"'<>()（）]+/i)?.[0];
+    if (!rawUrl) return null;
+
+    let url: URL;
     try {
-      const url = new URL(input);
-      if (!url.hostname.endsWith("music.163.com")) return null;
-
-      const fullPath = url.pathname + url.hash;
-
-      // Determine type
-      const isAlbum = /album/.test(fullPath);
-      const isPlaylist = /playlist/.test(fullPath);
-      const linkType = isAlbum ? "album" : isPlaylist ? "playlist" : null;
-      if (!linkType) return null;
-
-      // 1) Try query string (real ?id= or hash-fragment ?id=)
-      const hashQs = url.hash.includes("?") ? url.hash.slice(url.hash.indexOf("?") + 1) : "";
-      const realQs = url.search.slice(1);
-      const params = new URLSearchParams(realQs || hashQs || "");
-      const idFromQs = params.get("id");
-      if (idFromQs) {
-        const id = parseInt(idFromQs, 10);
-        if (!isNaN(id)) return { type: linkType, id };
-      }
-
-      // 2) Try path segments: /playlist/389345581 or #/playlist/389345581
-      const idMatch = fullPath.match(/(?:album|playlist)\/(\d+)(?:\?|$)/);
-      if (idMatch) {
-        const id = parseInt(idMatch[1], 10);
-        if (!isNaN(id)) return { type: linkType, id };
-      }
-
-      return null;
+      url = new URL(rawUrl);
     } catch {
-      return null; // not a valid URL
+      return null;
     }
+
+    const host = url.hostname.toLowerCase();
+    if (host === "163cn.tv") return { type: "short", url: rawUrl };
+    if (!host.endsWith("music.163.com")) return null;
+
+    const fullPath = url.pathname + url.hash;
+    const typeMatch = fullPath.match(/\/(song|playlist|album)(?:[/?]|$)/);
+    if (!typeMatch) return null;
+    const type = typeMatch[1] as LinkType;
+
+    // 1) Try query string (real ?id= or hash-fragment ?id=)
+    const hashQs = url.hash.includes("?") ? url.hash.slice(url.hash.indexOf("?") + 1) : "";
+    const params = new URLSearchParams(url.search.slice(1) || hashQs);
+    const idFromQs = params.get("id");
+    if (idFromQs && /^\d+$/.test(idFromQs)) return { type, id: Number(idFromQs) };
+
+    // 2) Try path segments: /playlist/389345581 or #/playlist/389345581
+    const idMatch = fullPath.match(/\/(?:song|playlist|album)\/(\d+)/);
+    if (idMatch) return { type, id: Number(idMatch[1]) };
+
+    return null;
   }
 
   async function search(keywords: string) {
-    if (!keywords.trim()) return;
+    const trimmed = keywords.trim();
+    if (!trimmed) return;
     isSearching.value = true;
     selectedIds.value = new Set();
     try {
-      const parsed = parseNeteaseUrl(keywords.trim());
+      let parsed = parseNeteaseLink(trimmed);
+
+      // Resolve 163cn.tv short links first
+      if (parsed?.type === "short") {
+        const resolvedUrl = await invoke<string>("cmd_resolve_redirect_url", {
+          shortUrl: parsed.url,
+        });
+        const resolved = parseNeteaseLink(resolvedUrl);
+        if (!resolved || resolved.type === "short") {
+          searchResults.value = [];
+          return;
+        }
+        parsed = resolved;
+      }
 
       if (parsed) {
-        let type = parsed.type;
-        let id = parsed.id;
-
-        // Resolve short link
-        if (id === -1) {
-          const resolvedUrl = await invoke<string>("cmd_resolve_redirect_url", {
-            shortUrl: keywords.trim(),
+        if (parsed.type === "song") {
+          const song = await invoke<SongDetail>("cmd_get_song_detail", {
+            songId: parsed.id,
           });
-          // Re-parse the resolved URL
-          const resolved = parseNeteaseUrl(resolvedUrl);
-          if (!resolved) {
-            searchResults.value = [];
-            isSearching.value = false;
-            return;
-          }
-          type = resolved.type;
-          id = resolved.id;
-        }
-
-        if (type === "playlist") {
+          searchResults.value = [
+            {
+              id: song.id,
+              name: song.name,
+              artists: song.artists,
+              album: song.album,
+              duration: 0,
+              picUrl: song.pic_url || "",
+              fee: 0,
+            },
+          ];
+        } else if (parsed.type === "playlist") {
           const playlist = await invoke<PlaylistResponse>("cmd_get_playlist_detail", {
-            playlistId: id,
+            playlistId: parsed.id,
           });
           searchResults.value = playlist.tracks.map((r) => ({
             id: r.id,
@@ -206,7 +225,7 @@ export const useDownloadStore = defineStore("download", () => {
           }));
         } else {
           const album = await invoke<AlbumResponse>("cmd_get_album_detail", {
-            albumId: id,
+            albumId: parsed.id,
           });
           searchResults.value = album.songs.map((r) => ({
             id: r.id,
@@ -221,7 +240,7 @@ export const useDownloadStore = defineStore("download", () => {
       } else {
         // Normal keyword search
         const results = await invoke<SongInfo[]>("cmd_search_music", {
-          keywords,
+          keywords: trimmed,
           limit: 30,
         });
         searchResults.value = results.map((r) => ({
@@ -237,8 +256,9 @@ export const useDownloadStore = defineStore("download", () => {
     } catch (e) {
       console.error("Search failed:", e);
       searchResults.value = [];
+    } finally {
+      isSearching.value = false;
     }
-    isSearching.value = false;
   }
 
   async function startDownload() {

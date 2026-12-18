@@ -46,7 +46,7 @@ function handleKeydown(e: KeyboardEvent) {
         <input
           v-model="searchInput"
           type="text"
-          placeholder="输入歌曲名、歌手名、歌单链接或专辑链接..."
+          placeholder="输入歌曲名、歌手名或歌曲/歌单/专辑链接..."
           class="flex-1 px-4 py-2.5 rounded-xl border border-apple-divider bg-white text-sm text-apple-text outline-none placeholder:text-apple-secondary/60 focus:ring-2 focus:ring-apple-purple/20 focus:border-apple-purple transition-all"
           @keydown="handleKeydown"
         />
